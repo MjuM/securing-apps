@@ -10,7 +10,10 @@ description: >-
   user just says "is this secure?", "harden this", "before I ship", "review for
   vulnerabilities", "set up the server", or describes deploying/exposing
   something — security is easy to forget, so reach for this skill proactively
-  rather than waiting for the word "security".
+  rather than waiting for the word "security". Also use it to run an adversarial
+  red-team / crash-test before production — when the user says "try to break my
+  app", "red team this", "pentest it", "act like a hacker", "find the holes
+  before I ship", or "validate before go-live" — see the final section.
 ---
 
 # Securing apps
@@ -222,3 +225,71 @@ Before shipping/exposing anything, sanity-check:
 
 If a box doesn't apply to this project, say so explicitly — that's a decision, not
 an oversight.
+
+---
+
+## 10. Red-team it before you sign off (mandatory final gate)
+
+Hardening tells you what you *built*; red-teaming tells you what an attacker can
+*break*. They're different mindsets, and skipping the second is how "secure-looking"
+apps ship with holes. **Before giving the final go-live green light, run this phase.**
+
+**Rules of engagement:** only do this against your own app or a system you're
+authorized to test. This is an *adversarial review of your own work* — not a license
+to attack anything else.
+
+### Switch persona — think like the attacker
+Drop the builder's mindset and deliberately play a highly skilled, cynical attacker
+whose only goal is to destroy *this specific app*. Assume nothing is clean: every
+input is hostile, every user is malicious, every "internal" call can be forged. Read
+the code, the API routes, and the client integration with destructive intent — hunt
+for what the happy path quietly assumes.
+
+### Attack from each trust level
+Ask, concretely, "what's the worst I can do as…":
+- an **anonymous** visitor (no login),
+- an **authenticated low-privilege** user,
+- one **tenant/user reaching for another's** data,
+- someone who **stole a token / session / cookie**.
+
+The boundary between these levels is where most real breaches live.
+
+### Walk the usual suspects systematically (OWASP Top 10 + business logic)
+Don't freestyle — go down the list so nothing gets skipped:
+- **Broken access control / IDOR** — change an id, hit an admin route directly, drop
+  the auth header. Does the server still enforce ownership, or just hide the button?
+- **Injection** — SQL, command, XSS (stored + reflected), template, headers, and
+  **SSRF** (can you make the server fetch internal/localhost/cloud-metadata URLs?).
+- **Auth & session** — token forgery, missing expiry/revocation, weak reset flows,
+  `alg:none` JWTs, session fixation, CSRF on state-changing requests.
+- **Mass assignment / privilege escalation** — send `role`, `is_admin`, `tenant_id`
+  in a request body and see if it sticks.
+- **File handling** — path traversal, unrestricted upload, and parser exploits on
+  uploaded files (the Calibre/ImageMagick/ffmpeg/office-doc class of CVEs).
+- **Rate / resource abuse** — no limits = free brute-force, scraping, DoS; unbounded
+  payloads/buffers; any action that can stall the whole system.
+- **Info disclosure** — verbose errors, stack traces, debug endpoints, secrets in
+  responses or logs, too much data returned by a list endpoint.
+- **Business-logic abuse** — the stuff scanners miss: negative/oversized quantities,
+  replay, out-of-order workflow steps, "free" actions, race conditions, abusing a
+  legitimate feature in an unintended way.
+
+### Actually attempt it — don't just theorize
+A finding you only imagined is a guess. Send the malformed request, change the id,
+open a raw socket, upload the evil file, replay the token — and report what *actually*
+happened. (`references/gotchas.md` lists traps that look fine until you poke them.)
+
+### Deliverable — one entry per finding
+- **[Attack scenario]** — concretely how you'd break it (e.g. "POST /api/order with
+  `qty:-5` to credit the account"; "swap `user_id` to read another tenant's invoices").
+- **[Exploitability]** — Low / Medium / High / Critical, weighing how easy it is *and*
+  how bad the impact is (who can do it, what they get).
+- **[Countermeasure]** — the precise fix that blocks it.
+
+### Then close the loop
+Fix the findings, **re-run the attack to confirm the fix actually blocks it** (a fix
+you didn't re-test is a hope, not a fix), and update the threat model.
+
+**Sign-off rule:** don't green-light production while any **Critical** or **High**
+finding is open. Anything you deliberately leave unfixed must be an *explicit, written
+risk-acceptance* — never a silent omission.
